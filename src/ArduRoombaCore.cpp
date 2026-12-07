@@ -20,12 +20,27 @@ namespace ArduRoomba {
 
 RoombaCore::RoombaCore(uint8_t rxPin, uint8_t txPin, uint8_t brcPin)
     : _rxPin(rxPin), _txPin(txPin), _brcPin(brcPin), _baudRate(DEFAULT_BAUD_RATE),
-      _serial(rxPin, txPin), _initialized(false), _streamingActive(false),
+      _softSerial(nullptr), _hwSerial(nullptr), _stream(nullptr),
+      _initialized(false), _in_init(false), _streamingActive(false),
       _debugEnabled(false), _lastError(ErrorCode::SUCCESS),
       _streamSensorCount(0), _streamState(StreamState::WAIT_HEADER),
       _streamBufferIndex(0), _expectedStreamSize(0),
       _bytesSent(0), _bytesReceived(0), _errorCount(0) {
+    _softSerial = new SoftwareSerial(rxPin, txPin);
+    _stream = _softSerial;
     // Initialize buffers
+    memset(_streamBuffer, 0, sizeof(_streamBuffer));
+    memset(_streamSensorList, 0, sizeof(_streamSensorList));
+}
+
+RoombaCore::RoombaCore(HardwareSerial& serial, uint8_t brcPin)
+    : _rxPin(0xFF), _txPin(0xFF), _brcPin(brcPin), _baudRate(DEFAULT_BAUD_RATE),
+      _softSerial(nullptr), _hwSerial(&serial), _stream(&serial),
+      _initialized(false), _in_init(false), _streamingActive(false),
+      _debugEnabled(false), _lastError(ErrorCode::SUCCESS),
+      _streamSensorCount(0), _streamState(StreamState::WAIT_HEADER),
+      _streamBufferIndex(0), _expectedStreamSize(0),
+      _bytesSent(0), _bytesReceived(0), _errorCount(0) {
     memset(_streamBuffer, 0, sizeof(_streamBuffer));
     memset(_streamSensorList, 0, sizeof(_streamSensorList));
 }
@@ -33,6 +48,23 @@ RoombaCore::RoombaCore(uint8_t rxPin, uint8_t txPin, uint8_t brcPin)
 RoombaCore::~RoombaCore() {
     if (_streamingActive) {
         stopStream();
+    }
+    delete _softSerial;
+}
+
+void RoombaCore::serialBegin(uint32_t baudRate) {
+    if (_hwSerial != nullptr) {
+        _hwSerial->begin(baudRate);
+    } else if (_softSerial != nullptr) {
+        _softSerial->begin(baudRate);
+    }
+}
+
+void RoombaCore::serialEnd() {
+    if (_hwSerial != nullptr) {
+        _hwSerial->end();
+    } else if (_softSerial != nullptr) {
+        _softSerial->end();
     }
 }
 
@@ -66,7 +98,7 @@ ErrorCode RoombaCore::initialize(uint32_t baudRate) {
     
     debugPrint("Starting serial communication...");
     delay(150);
-    _serial.begin(_baudRate);
+    serialBegin(_baudRate);
     
     debugPrint("Sending START command...");
     delay(150);
@@ -92,6 +124,57 @@ ErrorCode RoombaCore::initialize(uint32_t baudRate) {
     return ErrorCode::SUCCESS;
 }
 
+ErrorCode RoombaCore::initializePassive(uint32_t baudRate, bool wakeFirst) {
+    if (_initialized) {
+        debugPrint("Already initialized");
+        return ErrorCode::SUCCESS;
+    }
+
+    _in_init = true;
+    _baudRate = baudRate;
+
+    pinMode(_brcPin, OUTPUT);
+    digitalWrite(_brcPin, HIGH);
+
+    if (wakeFirst) {
+        // A Roomba in Passive mode falls asleep after 5 minutes without
+        // commands; a low pulse on BRC wakes it up.
+        ErrorCode wake = pulseBRC(1, BRC_PULSE_DURATION);
+        if (wake != ErrorCode::SUCCESS) {
+            _in_init = false;
+            setLastError(wake);
+            return wake;
+        }
+        delay(POWER_ON_DELAY);
+    }
+
+    // Three BRC pulses force 19200 baud (documented OI baud-rate method 2).
+    ErrorCode result = pulseBRC();
+    if (result != ErrorCode::SUCCESS) {
+        _in_init = false;
+        setLastError(result);
+        return result;
+    }
+
+    delay(150);
+    serialBegin(_baudRate);
+
+    // START puts the OI in Passive mode. We deliberately do NOT switch to
+    // Safe/Full: only Passive lets the Roomba go back to sleep on its own.
+    delay(150);
+    result = sendCommand(OIOpcode::START);
+    if (result != ErrorCode::SUCCESS) {
+        _in_init = false;
+        setLastError(result);
+        return result;
+    }
+    delay(150);
+
+    _initialized = true;
+    _in_init = false;
+    return ErrorCode::SUCCESS;
+}
+
 // ============================================================================
 // LOW-LEVEL COMMUNICATION
 // ============================================================================
@@ -103,7 +186,7 @@ ErrorCode RoombaCore::sendCommand(OIOpcode opcode) {
     }
     
     uint8_t command = static_cast<uint8_t>(opcode);
-    _serial.write(command);
+    _stream->write(command);
     _bytesSent++;
     
     debugPrint("Sent command", command);
@@ -116,7 +199,7 @@ ErrorCode RoombaCore::sendCommand(OIOpcode opcode, uint8_t param) {
         return result;
     }
     
-    _serial.write(param);
+    _stream->write(param);
     _bytesSent++;
     
     debugPrint("Sent parameter", param);
@@ -129,7 +212,7 @@ ErrorCode RoombaCore::sendCommand(OIOpcode opcode, uint8_t param1, uint8_t param
         return result;
     }
     
-    _serial.write(param2);
+    _stream->write(param2);
     _bytesSent++;
     
     debugPrint("Sent parameter", param2);
@@ -143,7 +226,7 @@ ErrorCode RoombaCore::sendCommand(OIOpcode opcode, const uint8_t* params, uint8_
     }
     
     for (uint8_t i = 0; i < paramCount; i++) {
-        _serial.write(params[i]);
+        _stream->write(params[i]);
         _bytesSent++;
     }
     
@@ -158,8 +241,8 @@ ErrorCode RoombaCore::sendInt16(int16_t value) {
     }
     
     // Send high byte first, then low byte
-    _serial.write((value >> 8) & 0xFF);
-    _serial.write(value & 0xFF);
+    _stream->write((value >> 8) & 0xFF);
+    _stream->write(value & 0xFF);
     _bytesSent += 2;
     
     debugPrint("Sent 16-bit value", value);
@@ -178,7 +261,7 @@ ErrorCode RoombaCore::sendRawData(const uint8_t* data, uint8_t length) {
     }
     
     for (uint8_t i = 0; i < length; i++) {
-        _serial.write(data[i]);
+        _stream->write(data[i]);
     }
     _bytesSent += length;
     
@@ -199,8 +282,8 @@ uint8_t RoombaCore::readData(uint8_t* buffer, uint8_t maxLength, uint16_t timeou
     uint8_t bytesRead = 0;
     
     while (bytesRead < maxLength && (millis() - startTime) < timeout) {
-        if (_serial.available()) {
-            buffer[bytesRead] = _serial.read();
+        if (_stream->available()) {
+            buffer[bytesRead] = _stream->read();
             bytesRead++;
             _bytesReceived++;
         }
@@ -214,7 +297,7 @@ uint8_t RoombaCore::available() const {
     if (!_initialized) {
         return 0;
     }
-    return _serial.available();
+    return _stream->available();
 }
 
 ErrorCode RoombaCore::readByte(uint8_t* data, uint16_t timeout) {
@@ -230,14 +313,14 @@ ErrorCode RoombaCore::readByte(uint8_t* data, uint16_t timeout) {
     
     unsigned long startTime = millis();
     
-    while (!_serial.available()) {
+    while (!_stream->available()) {
         if ((millis() - startTime) >= timeout) {
             setLastError(ErrorCode::TIMEOUT);
             return ErrorCode::TIMEOUT;
         }
     }
     
-    *data = _serial.read();
+    *data = _stream->read();
     _bytesReceived++;
     
     return ErrorCode::SUCCESS;
@@ -327,7 +410,7 @@ ErrorCode RoombaCore::readStreamData(uint8_t* buffer, uint8_t* bufferSize) {
     unsigned long timeout = millis() + STREAM_TIMEOUT;
     
     // Wait for data to be available
-    while (!_serial.available()) {
+    while (!_stream->available()) {
         if (millis() > timeout) {
             setLastError(ErrorCode::TIMEOUT);
             return ErrorCode::TIMEOUT;
@@ -335,8 +418,8 @@ ErrorCode RoombaCore::readStreamData(uint8_t* buffer, uint8_t* bufferSize) {
     }
     
     // Process incoming stream data
-    while (_serial.available() && _streamState != StreamState::END) {
-        uint8_t byte = _serial.read();
+    while (_stream->available() && _streamState != StreamState::END) {
+        uint8_t byte = _stream->read();
         _bytesReceived++;
         
         switch (_streamState) {
@@ -452,9 +535,9 @@ ErrorCode RoombaCore::changeBaudRate(uint32_t newBaudRate) {
     delay(100);
     
     // Change our serial baud rate
-    _serial.end();
+    serialEnd();
     delay(100);
-    _serial.begin(newBaudRate);
+    serialBegin(newBaudRate);
     _baudRate = newBaudRate;
     
     debugPrint("Changed baud rate to", newBaudRate);
@@ -504,14 +587,14 @@ bool RoombaCore::validateStreamChecksum(const uint8_t* data, uint8_t dataSize, u
 }
 
 void RoombaCore::debugPrint(const char* message) {
-    if (_debugEnabled && message != nullptr) {
+    if (_debugEnabled && _hwSerial == nullptr && message != nullptr) {
         Serial.print("ArduRoombaCore: ");
         Serial.println(message);
     }
 }
 
 void RoombaCore::debugPrint(const char* message, int value) {
-    if (_debugEnabled && message != nullptr) {
+    if (_debugEnabled && _hwSerial == nullptr && message != nullptr) {
         Serial.print("ArduRoombaCore: ");
         Serial.print(message);
         Serial.print(" = ");

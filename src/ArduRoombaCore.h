@@ -88,6 +88,16 @@ public:
      * @param brcPin Arduino pin connected to Roomba BRC (Baud Rate Change)
      */
     RoombaCore(uint8_t rxPin, uint8_t txPin, uint8_t brcPin);
+
+    /**
+     * @brief Constructor using a hardware UART (e.g. Serial on ESP-01)
+     *
+     * Debug output is disabled in this mode because it would share the
+     * line with the Roomba.
+     * @param serial Hardware serial connected to the Roomba
+     * @param brcPin Pin connected to Roomba BRC
+     */
+    RoombaCore(HardwareSerial& serial, uint8_t brcPin);
     
     /**
      * @brief Destructor
@@ -111,6 +121,18 @@ public:
      * @return ErrorCode indicating success or failure
      */
     ErrorCode initialize(uint32_t baudRate = DEFAULT_BAUD_RATE);
+
+    /**
+     * @brief Initialize the OI in Passive mode (power friendly)
+     *
+     * Optionally wakes the Roomba with a BRC pulse, forces 19200 baud, then
+     * sends START only. Unlike initialize(), no SAFE command is sent, so the
+     * Roomba can sleep again after 5 minutes of inactivity.
+     * @param baudRate Baud rate (19200 after the BRC baud pulses)
+     * @param wakeFirst Send a wake-up BRC pulse before the baud pulses
+     * @return ErrorCode indicating success or failure
+     */
+    ErrorCode initializePassive(uint32_t baudRate = DEFAULT_BAUD_RATE, bool wakeFirst = true);
     
     /**
      * @brief Check if the core is properly initialized
@@ -341,7 +363,12 @@ private:
     uint32_t _baudRate;             ///< Current baud rate
     
     // Communication objects
-    SoftwareSerial _serial;         ///< Software serial for Roomba communication
+    SoftwareSerial* _softSerial;    ///< Software serial (allocated only in SW mode)
+    HardwareSerial* _hwSerial;      ///< Hardware serial (HW mode)
+    Stream* _stream;                ///< Active stream used for all I/O
+
+    void serialBegin(uint32_t baudRate);
+    void serialEnd();
     
     // State tracking
     bool _initialized;              ///< Initialization status

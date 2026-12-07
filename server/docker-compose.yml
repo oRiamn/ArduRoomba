@@ -1,0 +1,22 @@
+services:
+  roomba-config:
+    build: .
+    image: arduroomba-config-server
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    volumes:
+      - roomba-data:/data   # configuration edited from the web interface
+    environment:
+      ROOMBA_TZ: Europe/Paris
+      # Initial DEFAULT configuration (used at the very first start): afterwards
+      # the configurations (default + one per robot) live in the volume and are
+      # edited from http://<host>:8080/
+      # Weekly cleaning times: "days@HH:MM;days@HH:MM"
+      ROOMBA_SCHEDULE: "wed,fri@15:00;sat@10:30"
+      # No authentication for now (web interface open to anyone who can reach
+      # the port). To protect it later, uncomment (user "admin" / Bearer token):
+      # ROOMBA_ADMIN_TOKEN: "change-me"
+
+volumes:
+  roomba-data:

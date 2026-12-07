@@ -347,25 +347,13 @@ ErrorCode RoombaCommands::setSchedule(const ScheduleData& schedule) {
         return ErrorCode::INVALID_PARAMETER;
     }
     
-    uint8_t params[14];
-    params[0] = schedule.sunHour;
-    params[1] = schedule.sunMinute;
-    params[2] = schedule.monHour;
-    params[3] = schedule.monMinute;
-    params[4] = schedule.tueHour;
-    params[5] = schedule.tueMinute;
-    params[6] = schedule.wedHour;
-    params[7] = schedule.wedMinute;
-    params[8] = schedule.thuHour;
-    params[9] = schedule.thuMinute;
-    params[10] = schedule.friHour;
-    params[11] = schedule.friMinute;
-    params[12] = schedule.satHour;
-    params[13] = schedule.satMinute;
+    // OI opcode 167 takes 15 data bytes: [Days] followed by 7 hour/minute pairs.
+    uint8_t params[15];
+    schedule.encode(params);
     
     debugPrint("Setting schedule");
     
-    return sendCommand(OIOpcode::SCHEDULE, params, 14);
+    return sendCommand(OIOpcode::SCHEDULE, params, 15);
 }
 
 ErrorCode RoombaCommands::setDayTime(uint8_t day, uint8_t hour, uint8_t minute) {

@@ -198,6 +198,29 @@ struct ScheduleData {
     }
     
     /**
+     * @brief Encodes the schedule as the 15 data bytes of OI opcode 167
+     *
+     * Layout: [Days][Sun h][Sun m] ... [Sat h][Sat m]. Days is a bitmask
+     * with bit0 = Sunday. Disabled days are sent with a 0:00 time, and a
+     * schedule with no enabled day is encoded as all zeros (which disables
+     * scheduled cleaning).
+     * @param out Buffer of at least 15 bytes
+     */
+    void encode(uint8_t* out) const {
+        const uint8_t hm[7][2] = {
+            {sunHour, sunMinute}, {monHour, monMinute}, {tueHour, tueMinute},
+            {wedHour, wedMinute}, {thuHour, thuMinute}, {friHour, friMinute},
+            {satHour, satMinute}};
+        const uint8_t days = enabledDays & 0x7F;
+        out[0] = days;
+        for (uint8_t d = 0; d < 7; d++) {
+            const bool on = (days & (1 << d)) != 0;
+            out[1 + d * 2] = on ? hm[d][0] : 0;
+            out[2 + d * 2] = on ? hm[d][1] : 0;
+        }
+    }
+
+    /**
      * @brief Sets the time for a specific day
      * @param day Day of week (0=Sunday, 6=Saturday)
      * @param hour Hour (0-23)

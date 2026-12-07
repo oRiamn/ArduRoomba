@@ -158,6 +158,10 @@ Before using the library, ensure your wiring is compatible with the appropriate 
 
 > 💡 **TIP**: Using a 2N3906 transistor can strengthen the weak Roomba TX signal. Without a transistor, ESP boards may not be able to receive sensor data reliably.
 
+## 🔋 Autonomous Mode (ESP-01, low power)
+
+`#include <ArduRoombaAutonomous.h>` (see `examples/AutonomousRoomba`, a single sketch) turns an ESP-01 into a standalone, battery-friendly controller: setup through a Wi-Fi hotspot, 60 min sleep (light sleep by default, optional deep sleep) / 5 min awake cycle, configuration (current time, cleaning schedule, reset request) fetched from your own server, then written to the Roomba with OI opcodes 168 (set clock) and 167 (schedule). See [`docs/autonomous-mode.md`](docs/autonomous-mode.md) for wiring (GPIO16 → RST is only needed for the optional deep sleep), the server API and the Node.js/Express + React config server in `server/`.
+
 ## 🚀 Quick Start
 
 ### Basic Usage (New Interface)

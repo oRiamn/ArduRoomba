@@ -52,6 +52,9 @@
 
 namespace ArduRoomba {
 
+// ArduRoomba.h includes this header before defining the facade class.
+class ArduRoomba;
+
 /**
  * @brief WiFi connection status enumeration
  */
@@ -101,7 +104,7 @@ public:
      * @brief Constructor
      * @param roomba Reference to ArduRoomba instance
      */
-    explicit ArduRoombaWiFi(ArduRoomba::ArduRoomba& roomba);
+    explicit ArduRoombaWiFi(ArduRoomba& roomba);
     
     /**
      * @brief Destructor
